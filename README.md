@@ -28,5 +28,7 @@ without storing any key in files.
 
 ## Status
 
-Prototype. OpenClaw core + free-model brain verified. The pipeline runs
-standalone; wiring it as an OpenClaw tool/skill is in progress.
+Prototype. OpenClaw core + free-model brain verified. Agent-invoked `exec`
+verified 2026-12-22 after fixing the shim's SSE conversion to forward
+`tool_calls` (it previously dropped them). The pipeline still runs
+standalone; cron scheduling by the agent is roadmap.

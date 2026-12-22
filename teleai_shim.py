@@ -60,21 +60,38 @@ class H(BaseHTTPRequestHandler):
             return self._json(502, {"error": {"message": str(e)[:500]}})
         if not stream:
             return self._json(200, out)
-        # Convert to SSE chunks for streaming clients.
-        msg = (out.get("choices") or [{}])[0].get("message") or {}
+        # Convert to SSE chunks for streaming clients, forwarding
+        # tool_calls incrementally (dropping them breaks agent exec).
+        choice = (out.get("choices") or [{}])[0]
+        msg = choice.get("message") or {}
         content = msg.get("content") or ""
+        tool_calls = msg.get("tool_calls") or []
+        finish = choice.get("finish_reason") or ("tool_calls" if tool_calls else "stop")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        def chunk(delta, finish=None):
+        def chunk(delta, finish_reason=None):
             c = {"id": out.get("id", "chatcmpl-shim"), "object": "chat.completion.chunk",
                  "created": out.get("created", 0), "model": "Xing4.1-Preview",
-                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}]}
             self.wfile.write(("data: " + json.dumps(c, ensure_ascii=False) + "\n\n").encode())
         chunk({"role": "assistant", "content": ""})
         for i in range(0, len(content), 200):
             chunk({"content": content[i:i+200]})
-        chunk({}, "stop")
+        for idx, tc in enumerate(tool_calls):
+            fn = tc.get("function") or {}
+            args = fn.get("arguments") or ""
+            if not isinstance(args, str):
+                args = json.dumps(args, ensure_ascii=False)
+            # First fragment carries id/type/name; then stream arguments.
+            chunk({"tool_calls": [{"index": idx, "id": tc.get("id") or f"call_{idx}",
+                                   "type": tc.get("type") or "function",
+                                   "function": {"name": fn.get("name") or "",
+                                                "arguments": ""}}]})
+            for i in range(0, len(args), 200):
+                chunk({"tool_calls": [{"index": idx,
+                                       "function": {"arguments": args[i:i+200]}}]})
+        chunk({}, finish)
         self.wfile.write(b"data: [DONE]\n\n")
 
 if __name__ == "__main__":
